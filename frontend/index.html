@@ -175,6 +175,17 @@
 
   <p id="transcript-line"></p>
 
+  <div id="breath-bar" style="display:none;width:100%;background:#1a1a1a;border-radius:12px;padding:12px 16px;">
+    <div style="font-size:0.75rem;color:#555;margin-bottom:8px;">Breathing analysis</div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div style="flex:1;background:#111;border-radius:100px;height:8px;overflow:hidden;">
+        <div id="breath-fill" style="height:100%;border-radius:100px;width:0%;transition:width 0.5s;background:#4ade80;"></div>
+      </div>
+      <span id="breath-label" style="font-size:0.85rem;color:#aaa;min-width:120px;text-align:right;"></span>
+    </div>
+    <div id="breath-detail" style="font-size:0.75rem;color:#444;margin-top:6px;"></div>
+  </div>
+
   <button id="mic-btn">🎤 Hold to Talk</button>
   <button class="btn" id="end-btn">End Run</button>
   <p id="status-line">Connecting…</p>
@@ -243,6 +254,7 @@ let positions = [];
 let mediaRecorder = null;
 let audioChunks = [];
 let isRecording = false;
+let recordingStartTime = 0;
 let lastPaceForAlert = 0;
 let goal = "zone2";
 
@@ -309,6 +321,26 @@ function setCoachText(text) {
   coachEl.textContent = text;
 }
 
+function updateBreathBar(breath) {
+  const bar = document.getElementById("breath-bar");
+  const fill = document.getElementById("breath-fill");
+  const label = document.getElementById("breath-label");
+  const detail = document.getElementById("breath-detail");
+
+  bar.style.display = "block";
+  const pct = (breath.score / 10) * 100;
+  fill.style.width = pct + "%";
+
+  // Color: green (zone2) → yellow (borderline) → red (anaerobic)
+  if (breath.score <= 2)      fill.style.background = "#4ade80";
+  else if (breath.score <= 5) fill.style.background = "#facc15";
+  else                         fill.style.background = "#f87171";
+
+  const zoneLabels = { zone2: "✓ Zone 2", borderline: "⚠ Borderline", above_zone2: "↑ Above Zone 2", anaerobic: "🔴 Too Hard", unknown: "?" };
+  label.textContent = zoneLabels[breath.zone] || breath.label;
+  detail.textContent = `${breath.wpm} wpm · breathlessness ${breath.score}/10`;
+}
+
 // ─── WebSocket ────────────────────────────────────────────────────────────────
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -328,6 +360,7 @@ function connectWS() {
       if (msg.text) setCoachText(msg.text);
       if (msg.audio) playAudio(msg.audio);
       if (msg.transcript) transcriptEl.textContent = `You: "${msg.transcript}"`;
+      if (msg.breath) updateBreathBar(msg.breath);
       micBtn.disabled = false;
       micBtn.textContent = "🎤 Hold to Talk";
     }
@@ -411,9 +444,13 @@ async function setupMic() {
       const blob = new Blob(audioChunks, { type: "audio/webm" });
       audioChunks = [];
       if (ws && ws.readyState === 1) {
+        // Send duration metadata first so backend can analyze breathlessness
+        const duration_s = (Date.now() - recordingStartTime) / 1000;
+        ws.send(JSON.stringify({ type: "recording_meta", duration_s }));
+        // Then send raw audio bytes
         const buf = await blob.arrayBuffer();
         ws.send(buf);
-        transcriptEl.textContent = "Processing…";
+        transcriptEl.textContent = "Analyzing your breathing…";
         micBtn.disabled = true;
         micBtn.textContent = "⏳ Processing…";
       }
@@ -429,6 +466,7 @@ function startRecording() {
   if (!mediaRecorder || isRecording) return;
   isRecording = true;
   audioChunks = [];
+  recordingStartTime = Date.now();
   mediaRecorder.start();
   micBtn.classList.add("recording");
   micBtn.textContent = "🔴 Recording…";

@@ -43,7 +43,9 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     log.info("[WS] Client connected")
     coach = RunningCoach(api_subscription_key=os.getenv("SARVAM_API_KEY"))
-    last_pace = 7.0  # default easy pace until GPS kicks in
+    last_pace = 7.0
+    pending_recording_duration = 0.0  # set by recording_meta message before audio bytes
+    breath_history = []
 
     try:
         while True:
@@ -53,16 +55,24 @@ async def websocket_endpoint(websocket: WebSocket):
             if message["type"] == "websocket.receive":
                 try:
                     if message.get("bytes"):
-                        # Raw audio bytes from MediaRecorder
                         audio_bytes = message["bytes"]
-                        transcript = await coach.transcribe(audio_bytes)
+                        transcript, breath = await coach.transcribe_and_analyze(
+                            audio_bytes, pending_recording_duration
+                        )
                         if transcript.strip():
-                            response = await coach.respond_to_runner(transcript, last_pace)
+                            breath_history.append(breath)
+                            response = await coach.respond_to_runner(transcript, last_pace, breath)
                             await websocket.send_json({
                                 "type": "coach_message",
                                 "text": response["text"],
                                 "audio": response["audio"],
                                 "transcript": transcript,
+                                "breath": {
+                                    "score": breath["score"],
+                                    "label": breath["label"],
+                                    "zone": breath["zone"],
+                                    "wpm": breath["wpm"],
+                                },
                             })
                         else:
                             await websocket.send_json({"type": "status", "text": "Didn't catch that — try again"})
@@ -71,7 +81,10 @@ async def websocket_endpoint(websocket: WebSocket):
                         data = json.loads(message["text"])
                         msg_type = data.get("type")
 
-                        if msg_type == "run_data":
+                        if msg_type == "recording_meta":
+                            pending_recording_duration = data.get("duration_s", 0.0)
+
+                        elif msg_type == "run_data":
                             pace = data.get("pace", last_pace)
                             elapsed = data.get("elapsed", 0)
                             if pace > 0:
@@ -98,7 +111,9 @@ async def websocket_endpoint(websocket: WebSocket):
                                 })
 
                         elif msg_type == "run_end":
-                            summary = await coach.post_run_summary(data.get("stats", {}))
+                            stats = data.get("stats", {})
+                            stats["breath_checks"] = breath_history
+                            summary = await coach.post_run_summary(stats)
                             await websocket.send_json({
                                 "type": "run_summary",
                                 "text": summary["text"],
