@@ -133,6 +133,22 @@
 <!-- Setup -->
 <div id="setup">
   <div>
+    <label>Language</label>
+    <select id="language">
+      <option value="en-IN">English</option>
+      <option value="hi-IN">हिंदी — Hindi</option>
+      <option value="ta-IN">தமிழ் — Tamil</option>
+      <option value="te-IN">తెలుగు — Telugu</option>
+      <option value="kn-IN">ಕನ್ನಡ — Kannada</option>
+      <option value="ml-IN">മലയാളം — Malayalam</option>
+      <option value="bn-IN">বাংলা — Bengali</option>
+      <option value="mr-IN">मराठी — Marathi</option>
+      <option value="gu-IN">ગુજરાતી — Gujarati</option>
+      <option value="pa-IN">ਪੰਜਾਬੀ — Punjabi</option>
+      <option value="od-IN">ଓଡ଼ିଆ — Odia</option>
+    </select>
+  </div>
+  <div>
     <label>Goal</label>
     <select id="goal">
       <option value="zone2">Zone 2 Easy Run</option>
@@ -346,7 +362,10 @@ function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/ws`);
 
-  ws.onopen = () => { statusEl.textContent = "Connected"; };
+  ws.onopen = () => {
+    statusEl.textContent = "Connected";
+    ws.send(JSON.stringify({ type: "start", language: document.getElementById("language").value }));
+  };
   ws.onclose = () => {
     statusEl.textContent = "Reconnecting…";
     setTimeout(connectWS, 2000);

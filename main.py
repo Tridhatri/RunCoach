@@ -81,7 +81,11 @@ async def websocket_endpoint(websocket: WebSocket):
                         data = json.loads(message["text"])
                         msg_type = data.get("type")
 
-                        if msg_type == "recording_meta":
+                        if msg_type == "start":
+                            lang = data.get("language", "en-IN")
+                            coach.set_language(lang)
+
+                        elif msg_type == "recording_meta":
                             pending_recording_duration = data.get("duration_s", 0.0)
 
                         elif msg_type == "run_data":

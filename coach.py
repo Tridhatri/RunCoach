@@ -6,18 +6,34 @@ from sarvamai import SarvamAI
 
 log = logging.getLogger("runcoach")
 
+# Language → (tts_speaker, tts_model, display_name)
+LANGUAGE_CONFIG = {
+    "en-IN": ("neha",                    "bulbul:v3",       "English"),
+    "hi-IN": ("ritu_hi_conversation",    "bulbul:v4-flash", "Hindi"),
+    "ta-IN": ("kavitha",                 "bulbul:v3",       "Tamil"),
+    "te-IN": ("kavitha_te_conversation", "bulbul:v4-flash", "Telugu"),
+    "kn-IN": ("chaitra_kn_conversation", "bulbul:v4-flash", "Kannada"),
+    "ml-IN": ("roopa",                   "bulbul:v3",       "Malayalam"),
+    "bn-IN": ("roopa_bn_conversational", "bulbul:v4-flash", "Bengali"),
+    "mr-IN": ("ishita_mr_conversational","bulbul:v4-flash", "Marathi"),
+    "gu-IN": ("pooja_gu_conversational", "bulbul:v4-flash", "Gujarati"),
+    "pa-IN": ("harpreet_pa_narration",   "bulbul:v4-flash", "Punjabi"),
+    "od-IN": ("roopa",                   "bulbul:v3",       "Odia"),
+}
+
 ZONE2_MIN_PACE = 6.0   # min/km — faster than this = too fast for zone 2
 ZONE2_MAX_PACE = 7.5   # min/km — slower than this = too easy
 
 CHECK_IN_INTERVAL = 120  # seconds
 
-SYSTEM_PROMPT = """You are an encouraging running coach specializing in zone 2 training.
+SYSTEM_PROMPT_TEMPLATE = """You are an encouraging running coach specializing in zone 2 training.
 Zone 2 is an easy, conversational pace — the runner should be able to speak in full sentences without gasping.
 Keep responses SHORT: 1-2 sentences max. You are talking to someone actively running.
 Be direct, warm, and adapt to what the runner tells you.
 You will receive pace data AND breathlessness analysis from their voice. Use BOTH to assess zone 2.
 If they sound breathless (short words, long pauses, slow speech), tell them to ease off even if pace looks OK.
 If they're speaking in full sentences smoothly, affirm they're in zone 2.
+IMPORTANT: Respond ONLY in {language_name}. Do not use any other language.
 """
 
 
@@ -117,11 +133,19 @@ def analyze_breathlessness(words: list, recording_duration_s: float) -> dict:
 
 
 class RunningCoach:
-    def __init__(self, api_subscription_key: str):
+    def __init__(self, api_subscription_key: str, language_code: str = "en-IN"):
         self.client = SarvamAI(api_subscription_key=api_subscription_key)
         self.conversation_history = []
         self.last_checkin_elapsed = -CHECK_IN_INTERVAL
-        self.last_breath = None  # most recent breathlessness analysis
+        self.last_breath = None
+        self.set_language(language_code)
+
+    def set_language(self, language_code: str):
+        self.language_code = language_code
+        cfg = LANGUAGE_CONFIG.get(language_code, LANGUAGE_CONFIG["en-IN"])
+        self.tts_speaker, self.tts_model, self.language_name = cfg
+        self.system_prompt = SYSTEM_PROMPT_TEMPLATE.format(language_name=self.language_name)
+        log.info(f"[LANG] Set to {self.language_name} ({language_code}), speaker={self.tts_speaker}, model={self.tts_model}")
 
     async def check_in(self, pace: float, elapsed: int) -> dict:
         if elapsed - self.last_checkin_elapsed < CHECK_IN_INTERVAL:
@@ -185,7 +209,7 @@ class RunningCoach:
             return self.client.speech_to_text.transcribe(
                 file=audio_file,
                 model="saaras:v4",
-                language_code="en-IN",
+                language_code=self.language_code,
                 input_audio_codec="webm",
                 with_timestamps=True,
                 timestamp_granularity="word",
@@ -214,7 +238,7 @@ class RunningCoach:
 
         def _llm_call():
             return self.client.chat.completions(
-                messages=[{"role": "system", "content": SYSTEM_PROMPT}] + self.conversation_history,
+                messages=[{"role": "system", "content": self.system_prompt}] + self.conversation_history,
                 model="sarvam-105b-conversations",
                 max_tokens=80,
             )
@@ -237,9 +261,9 @@ class RunningCoach:
         def _tts_call():
             return self.client.text_to_speech.convert(
                 text=text,
-                language_code="en-IN",
-                speaker="dev",
-                model="bulbul:v3",
+                language_code=self.language_code,
+                speaker=self.tts_speaker,
+                model=self.tts_model,
             )
 
         t0 = time.time()
