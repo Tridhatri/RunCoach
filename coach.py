@@ -47,7 +47,7 @@ CHECK_IN_INTERVAL = 120  # seconds
 
 SYSTEM_PROMPT_TEMPLATE = """You are an encouraging running coach specializing in zone 2 training.
 Zone 2 is an easy, conversational pace — the runner should be able to speak in full sentences without gasping.
-Keep responses SHORT: 1-2 sentences max. You are talking to someone actively running.
+STRICT RULE: Maximum 2 sentences. Never more. You are talking to someone actively running.
 Be direct, warm, and adapt to what the runner tells you.
 You will receive pace data AND breathlessness analysis from their voice. Use BOTH to assess zone 2.
 If they sound breathless (short words, long pauses, slow speech), tell them to ease off even if pace looks OK.
@@ -271,7 +271,7 @@ class RunningCoach:
             return self.client.chat.completions(
                 messages=[{"role": "system", "content": self.system_prompt}] + self.conversation_history,
                 model="sarvam-105b-conversations",
-                max_tokens=80,
+                max_tokens=60,
             )
 
         t0 = time.time()

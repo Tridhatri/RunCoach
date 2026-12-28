@@ -68,16 +68,51 @@
       width: 100%;
       background: #1a1a1a;
       border-radius: 16px;
-      padding: 18px 16px;
-      min-height: 72px;
-      font-size: 1rem;
-      line-height: 1.5;
-      color: #e5e5e5;
+      padding: 20px 18px;
+      min-height: 100px;
     }
-    #coach-bubble .label { font-size: 0.75rem; color: #555; margin-bottom: 8px; }
+    #coach-bubble .label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #4ade80;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    #coach-text {
+      font-size: 1.15rem;
+      line-height: 1.6;
+      color: #f0f0f0;
+      display: block;
+    }
+    #coach-text .word { opacity: 0; transition: opacity 0.12s; }
+    #coach-text .word.shown { opacity: 1; }
 
-    /* Transcript */
-    #transcript-line { font-size: 0.85rem; color: #666; min-height: 20px; text-align: center; }
+    /* Runner transcript */
+    #transcript-box {
+      width: 100%;
+      background: #111;
+      border: 1px solid #222;
+      border-radius: 16px;
+      padding: 16px 18px;
+      min-height: 72px;
+    }
+    #transcript-box .label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #60a5fa;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    #transcript-text {
+      font-size: 1.05rem;
+      line-height: 1.55;
+      color: #ccc;
+      display: block;
+      min-height: 24px;
+    }
+    #transcript-text.listening { color: #60a5fa; font-style: italic; }
 
     /* Buttons */
     .btn {
@@ -98,19 +133,25 @@
 
     #mic-btn {
       width: 100%;
-      padding: 22px;
+      padding: 24px;
       border-radius: 16px;
       border: 2px solid #333;
       background: #111;
       color: #fff;
-      font-size: 1rem;
-      font-weight: 600;
+      font-size: 1.1rem;
+      font-weight: 700;
       cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.1s, border-color 0.1s, transform 0.1s;
       -webkit-tap-highlight-color: transparent;
       touch-action: none;
+      letter-spacing: 0.03em;
     }
-    #mic-btn.recording { background: #7c3aed; border-color: #7c3aed; }
+    #mic-btn.recording {
+      background: #7c3aed;
+      border-color: #a855f7;
+      transform: scale(1.02);
+    }
+    #mic-btn:disabled { opacity: 0.4; }
 
     .zone-badge {
       font-size: 0.8rem;
@@ -197,7 +238,10 @@
     <span id="coach-text">Starting your run…</span>
   </div>
 
-  <p id="transcript-line"></p>
+  <div id="transcript-box">
+    <div class="label">You</div>
+    <span id="transcript-text">Hold the mic button to talk…</span>
+  </div>
 
   <div id="breath-bar" style="display:none;width:100%;background:#1a1a1a;border-radius:12px;padding:12px 16px;">
     <div style="font-size:0.75rem;color:#555;margin-bottom:8px;">Breathing analysis</div>
@@ -216,15 +260,13 @@
 </div>
 
 <script>
-// ─── Audio context (must be unlocked by user gesture on iOS) ─────────────────
+// ─── Audio engine ─────────────────────────────────────────────────────────────
 let audioCtx = null;
-let audioQueue = [];
-let audioPlaying = false;
+let currentSrc = null;  // currently playing AudioBufferSourceNode
+let typewriterTimer = null;
 
 function getAudioCtx() {
-  if (!audioCtx) {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  }
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === "suspended") audioCtx.resume();
   return audioCtx;
 }
@@ -237,33 +279,48 @@ function base64ToArrayBuffer(b64) {
   return buf;
 }
 
-async function playAudioBuffer(b64) {
-  const ctx = getAudioCtx();
-  const arrayBuf = base64ToArrayBuffer(b64);
-  const decoded = await ctx.decodeAudioData(arrayBuf);
-  return new Promise((resolve) => {
-    const src = ctx.createBufferSource();
-    src.buffer = decoded;
-    src.connect(ctx.destination);
-    src.onended = resolve;
-    src.start(0);
-  });
-}
-
-async function drainQueue() {
-  if (audioPlaying || audioQueue.length === 0) return;
-  audioPlaying = true;
-  while (audioQueue.length > 0) {
-    const b64 = audioQueue.shift();
-    try { await playAudioBuffer(b64); } catch(e) { console.warn("audio err", e); }
+function stopCurrentAudio() {
+  if (currentSrc) {
+    try { currentSrc.stop(); } catch(_) {}
+    currentSrc = null;
   }
-  audioPlaying = false;
+  if (typewriterTimer) {
+    clearInterval(typewriterTimer);
+    typewriterTimer = null;
+  }
 }
 
-function playAudio(base64wav) {
-  if (!base64wav) return;
-  audioQueue.push(base64wav);
-  drainQueue();
+// Reveal words one by one over the duration of the audio
+function typewriterSync(text, durationSec) {
+  const el = document.getElementById("coach-text");
+  const words = text.split(" ");
+  // Wrap each word in a span, hidden initially
+  el.innerHTML = words.map(w => `<span class="word">${w}</span>`).join(" ");
+  const spans = el.querySelectorAll(".word");
+  const interval = (durationSec * 1000) / spans.length;
+  let i = 0;
+  typewriterTimer = setInterval(() => {
+    if (i < spans.length) { spans[i].classList.add("shown"); i++; }
+    else { clearInterval(typewriterTimer); typewriterTimer = null; }
+  }, Math.max(60, interval));
+}
+
+async function playAudio(b64, text) {
+  if (!b64) return;
+  stopCurrentAudio();  // cut off whatever is playing
+  const ctx = getAudioCtx();
+  const decoded = await ctx.decodeAudioData(base64ToArrayBuffer(b64));
+  const duration = decoded.duration;
+
+  // Start typewriter in sync with audio
+  if (text) typewriterSync(text, duration);
+
+  const src = ctx.createBufferSource();
+  src.buffer = decoded;
+  src.connect(ctx.destination);
+  src.start(0);
+  currentSrc = src;
+  src.onended = () => { if (currentSrc === src) currentSrc = null; };
 }
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -296,7 +353,6 @@ const distEl     = document.getElementById("dist-display");
 const timeEl     = document.getElementById("time-display");
 const zoneEl     = document.getElementById("zone-badge");
 const coachEl    = document.getElementById("coach-text");
-const transcriptEl = document.getElementById("transcript-line");
 const statusEl   = document.getElementById("status-line");
 const setupStatus = document.getElementById("setup-status");
 
@@ -342,7 +398,16 @@ function updateZoneBadge(pace) {
 
 
 function setCoachText(text) {
-  coachEl.textContent = text;
+  // Only set directly (no typewriter) for status messages — real messages use typewriterSync via playAudio
+  stopCurrentAudio();
+  const el = document.getElementById("coach-text");
+  el.innerHTML = `<span class="word shown">${text}</span>`;
+}
+
+function setTranscript(text, state) {
+  const el = document.getElementById("transcript-text");
+  el.textContent = text;
+  el.className = state === "listening" ? "listening" : "";
 }
 
 function updateBreathBar(breath) {
@@ -391,23 +456,23 @@ function connectWS() {
     const msg = JSON.parse(event.data);
 
     if (msg.type === "coach_message") {
-      if (msg.text) setCoachText(msg.text);
-      if (msg.audio) playAudio(msg.audio);
-      if (msg.transcript) transcriptEl.textContent = `You: "${msg.transcript}"`;
+      if (msg.audio) playAudio(msg.audio, msg.text);
+      else if (msg.text) setCoachText(msg.text);
+      if (msg.transcript) setTranscript(msg.transcript);
       if (msg.breath) updateBreathBar(msg.breath);
       micBtn.disabled = false;
       micBtn.textContent = "🎤 Hold to Talk";
     }
 
     if (msg.type === "status") {
-      transcriptEl.textContent = msg.text;
+      setTranscript(msg.text);
       micBtn.disabled = false;
       micBtn.textContent = "🎤 Hold to Talk";
     }
 
     if (msg.type === "run_summary") {
-      setCoachText(msg.text);
-      if (msg.audio) playAudio(msg.audio);
+      if (msg.audio) playAudio(msg.audio, msg.text);
+      else setCoachText(msg.text);
     }
   };
 }
@@ -484,7 +549,7 @@ async function setupMic() {
         // Then send raw audio bytes
         const buf = await blob.arrayBuffer();
         ws.send(buf);
-        transcriptEl.textContent = "Analyzing your breathing…";
+        setTranscript("Analyzing your breathing…", "listening");
         micBtn.disabled = true;
         micBtn.textContent = "⏳ Processing…";
       }
@@ -497,13 +562,15 @@ async function setupMic() {
 }
 
 function startRecording() {
-  if (!mediaRecorder || isRecording) return;
+  if (!mediaRecorder || isRecording || micBtn.disabled) return;
+  stopCurrentAudio();  // stop coach mid-sentence when runner wants to speak
   isRecording = true;
   audioChunks = [];
   recordingStartTime = Date.now();
   mediaRecorder.start();
   micBtn.classList.add("recording");
-  micBtn.textContent = "🔴 Recording…";
+  micBtn.textContent = "🔴 Listening…";
+  setTranscript("Listening…", "listening");
 }
 
 function stopRecording() {
@@ -512,6 +579,7 @@ function stopRecording() {
   mediaRecorder.stop();
   micBtn.classList.remove("recording");
   micBtn.textContent = "🎤 Hold to Talk";
+  setTranscript("Processing your voice…", "listening");
 }
 
 // Touch events for mic
