@@ -145,6 +145,7 @@
     <input type="number" id="duration" value="30" min="5" max="180" />
   </div>
   <button class="btn" id="start-btn">Start Run</button>
+  <button class="btn" id="sim-btn" style="background:#2a2a2a;color:#aaa;margin-top:-8px;">Simulate Run</button>
   <p id="setup-status" style="font-size:0.8rem;color:#555;text-align:center;"></p>
 </div>
 
@@ -180,6 +181,56 @@
 </div>
 
 <script>
+// ─── Audio context (must be unlocked by user gesture on iOS) ─────────────────
+let audioCtx = null;
+let audioQueue = [];
+let audioPlaying = false;
+
+function getAudioCtx() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+
+function base64ToArrayBuffer(b64) {
+  const binary = atob(b64);
+  const buf = new ArrayBuffer(binary.length);
+  const view = new Uint8Array(buf);
+  for (let i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
+  return buf;
+}
+
+async function playAudioBuffer(b64) {
+  const ctx = getAudioCtx();
+  const arrayBuf = base64ToArrayBuffer(b64);
+  const decoded = await ctx.decodeAudioData(arrayBuf);
+  return new Promise((resolve) => {
+    const src = ctx.createBufferSource();
+    src.buffer = decoded;
+    src.connect(ctx.destination);
+    src.onended = resolve;
+    src.start(0);
+  });
+}
+
+async function drainQueue() {
+  if (audioPlaying || audioQueue.length === 0) return;
+  audioPlaying = true;
+  while (audioQueue.length > 0) {
+    const b64 = audioQueue.shift();
+    try { await playAudioBuffer(b64); } catch(e) { console.warn("audio err", e); }
+  }
+  audioPlaying = false;
+}
+
+function playAudio(base64wav) {
+  if (!base64wav) return;
+  audioQueue.push(base64wav);
+  drainQueue();
+}
+
 // ─── State ───────────────────────────────────────────────────────────────────
 let ws = null;
 let watchId = null;
@@ -253,11 +304,6 @@ function updateZoneBadge(pace) {
   }
 }
 
-function playAudio(base64wav) {
-  if (!base64wav) return;
-  const audio = new Audio("data:audio/wav;base64," + base64wav);
-  audio.play().catch(() => {});
-}
 
 function setCoachText(text) {
   coachEl.textContent = text;
@@ -402,10 +448,45 @@ micBtn.addEventListener("touchend",   (e) => { e.preventDefault(); stopRecording
 micBtn.addEventListener("mousedown",  () => startRecording());
 micBtn.addEventListener("mouseup",    () => stopRecording());
 
+// ─── Simulation ──────────────────────────────────────────────────────────────
+let simMode = false;
+
+function startSimulation() {
+  simMode = true;
+  currentPace = 6.5;
+  totalDistance = 0;
+  let simStep = 0;
+
+  // Fake pace profile: easy zone2 → spike too fast → recover → too easy → settle
+  const paceProfile = [6.5, 6.6, 6.4, 6.7, 6.3, 5.5, 5.8, 6.2, 6.5, 6.8, 7.2, 8.1, 7.0, 6.6, 6.5];
+
+  setInterval(() => {
+    const idx = simStep % paceProfile.length;
+    currentPace = paceProfile[idx] + (Math.random() * 0.2 - 0.1); // small noise
+    totalDistance += (1 / currentPace) * (3 / 60); // approx km per 3s tick
+    simStep++;
+
+    paceEl.textContent = formatPace(currentPace);
+    distEl.textContent = totalDistance.toFixed(2);
+    updateZoneBadge(currentPace);
+
+    // Trigger pace alert if spiking outside zone 2
+    if (currentPace < 6.0 && Math.abs(currentPace - lastPaceForAlert) > 0.5) {
+      lastPaceForAlert = currentPace;
+      if (ws && ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: "pace_alert", pace: currentPace }));
+      }
+    }
+  }, 3000);
+}
+
 // ─── Start / End run ─────────────────────────────────────────────────────────
 startBtn.addEventListener("click", async () => {
   goal = document.getElementById("goal").value;
   setupStatus.textContent = "Requesting permissions…";
+
+  // Unlock AudioContext inside user gesture (required by iOS Safari)
+  getAudioCtx();
 
   // Ask mic permission upfront
   const micOk = await setupMic();
@@ -428,16 +509,29 @@ startBtn.addEventListener("click", async () => {
   // Send GPS data to coach every 5 seconds
   dataInterval = setInterval(sendRunData, 5000);
 
-  // Keep screen awake (iOS Safari workaround: play silent audio loop)
-  try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioContext();
-    const src = ctx.createOscillator();
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    src.connect(gain); gain.connect(ctx.destination);
-    src.start();
-  } catch (_) {}
+});
+
+document.getElementById("sim-btn").addEventListener("click", async () => {
+  goal = document.getElementById("goal").value;
+  getAudioCtx(); // unlock inside user gesture
+  const micOk = await setupMic();
+  if (!micOk) { document.getElementById("setup-status").textContent = "Microphone permission denied."; return; }
+
+  setupEl.style.display = "none";
+  runningEl.style.display = "flex";
+  endBtn.style.display = "block";
+
+  startTime = Date.now();
+  connectWS();
+  startSimulation();
+
+  elapsedTimer = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - startTime) / 1000);
+    timeEl.textContent = formatTime(elapsed);
+  }, 1000);
+
+  dataInterval = setInterval(sendRunData, 5000);
+  zoneEl.textContent = "🤖 Simulation mode";
 });
 
 endBtn.addEventListener("click", () => {

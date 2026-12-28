@@ -1,6 +1,7 @@
 import json
 import os
 import base64
+import logging
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
@@ -11,6 +12,13 @@ from dotenv import load_dotenv
 from coach import RunningCoach
 
 load_dotenv()
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("runcoach")
 
 app = FastAPI()
 
@@ -33,6 +41,7 @@ async def root():
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
+    log.info("[WS] Client connected")
     coach = RunningCoach(api_subscription_key=os.getenv("SARVAM_API_KEY"))
     last_pace = 7.0  # default easy pace until GPS kicks in
 
@@ -67,6 +76,7 @@ async def websocket_endpoint(websocket: WebSocket):
                             elapsed = data.get("elapsed", 0)
                             if pace > 0:
                                 last_pace = pace
+                            log.info(f"[RUN] elapsed={elapsed}s pace={last_pace:.2f} min/km")
 
                             response = await coach.check_in(last_pace, elapsed)
                             if response["text"]:
@@ -96,8 +106,8 @@ async def websocket_endpoint(websocket: WebSocket):
                             })
 
                 except Exception as e:
-                    print(f"Handler error: {e}")
+                    log.error(f"[ERR] {e}")
                     await websocket.send_json({"type": "status", "text": f"Error: {str(e)[:80]}"})
 
-    except WebSocketDisconnect:
-        pass
+    except (WebSocketDisconnect, RuntimeError):
+        log.info("[WS] Client disconnected")
