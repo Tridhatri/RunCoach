@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>RunCoach</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0a0a0a;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px 40px;
+    }
+
+    h1 { font-size: 1.1rem; font-weight: 600; color: #aaa; letter-spacing: 0.1em; margin-bottom: 32px; }
+
+    /* Setup screen */
+    #setup {
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    label { font-size: 0.85rem; color: #888; display: block; margin-bottom: 6px; }
+
+    select, input[type="number"] {
+      width: 100%;
+      background: #1a1a1a;
+      border: 1px solid #333;
+      color: #fff;
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 1rem;
+      appearance: none;
+    }
+
+    /* Running screen */
+    #running { display: none; width: 100%; max-width: 360px; flex-direction: column; align-items: center; gap: 24px; }
+
+    .metric-row { display: flex; gap: 16px; width: 100%; }
+
+    .metric {
+      flex: 1;
+      background: #1a1a1a;
+      border-radius: 16px;
+      padding: 20px 16px;
+      text-align: center;
+    }
+    .metric .value { font-size: 2.2rem; font-weight: 700; line-height: 1; }
+    .metric .unit  { font-size: 0.75rem; color: #666; margin-top: 6px; }
+
+    .pace-good  { color: #4ade80; }
+    .pace-fast  { color: #f87171; }
+    .pace-easy  { color: #facc15; }
+
+    /* Coach bubble */
+    #coach-bubble {
+      width: 100%;
+      background: #1a1a1a;
+      border-radius: 16px;
+      padding: 18px 16px;
+      min-height: 72px;
+      font-size: 1rem;
+      line-height: 1.5;
+      color: #e5e5e5;
+    }
+    #coach-bubble .label { font-size: 0.75rem; color: #555; margin-bottom: 8px; }
+
+    /* Transcript */
+    #transcript-line { font-size: 0.85rem; color: #666; min-height: 20px; text-align: center; }
+
+    /* Buttons */
+    .btn {
+      width: 100%;
+      padding: 18px;
+      border: none;
+      border-radius: 16px;
+      font-size: 1.1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn:active { opacity: 0.8; transform: scale(0.98); }
+
+    #start-btn { background: #4ade80; color: #000; }
+    #end-btn   { background: #f87171; color: #000; display: none; }
+
+    #mic-btn {
+      width: 100%;
+      padding: 22px;
+      border-radius: 16px;
+      border: 2px solid #333;
+      background: #111;
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+    }
+    #mic-btn.recording { background: #7c3aed; border-color: #7c3aed; }
+
+    .zone-badge {
+      font-size: 0.8rem;
+      padding: 4px 12px;
+      border-radius: 100px;
+      background: #1a1a1a;
+      color: #666;
+    }
+    .zone-badge.zone2  { background: #052e16; color: #4ade80; }
+    .zone-badge.tofast { background: #2d1515; color: #f87171; }
+    .zone-badge.easy   { background: #2d2800; color: #facc15; }
+
+    #status-line { font-size: 0.8rem; color: #444; text-align: center; }
+  </style>
+</head>
+<body>
+
+<h1>RUNCOACH</h1>
+
+<!-- Setup -->
+<div id="setup">
+  <div>
+    <label>Goal</label>
+    <select id="goal">
+      <option value="zone2">Zone 2 Easy Run</option>
+      <option value="easy">Easy Recovery Run</option>
+      <option value="tempo">Tempo Run</option>
+    </select>
+  </div>
+  <div>
+    <label>Target Duration (minutes)</label>
+    <input type="number" id="duration" value="30" min="5" max="180" />
+  </div>
+  <button class="btn" id="start-btn">Start Run</button>
+  <p id="setup-status" style="font-size:0.8rem;color:#555;text-align:center;"></p>
+</div>
+
+<!-- Running -->
+<div id="running">
+  <div class="metric-row">
+    <div class="metric">
+      <div class="value pace-good" id="pace-display">--:--</div>
+      <div class="unit">min/km</div>
+    </div>
+    <div class="metric">
+      <div class="value" id="dist-display" style="color:#60a5fa">0.00</div>
+      <div class="unit">km</div>
+    </div>
+    <div class="metric">
+      <div class="value" id="time-display" style="color:#c084fc">0:00</div>
+      <div class="unit">elapsed</div>
+    </div>
+  </div>
+
+  <span class="zone-badge" id="zone-badge">waiting for GPS…</span>
+
+  <div id="coach-bubble">
+    <div class="label">Coach</div>
+    <span id="coach-text">Starting your run…</span>
+  </div>
+
+  <p id="transcript-line"></p>
+
+  <button id="mic-btn">🎤 Hold to Talk</button>
+  <button class="btn" id="end-btn">End Run</button>
+  <p id="status-line">Connecting…</p>
+</div>
+
+<script>
+// ─── State ───────────────────────────────────────────────────────────────────
+let ws = null;
+let watchId = null;
+let startTime = null;
+let elapsedTimer = null;
+let dataInterval = null;
+let currentPace = 0;
+let totalDistance = 0;
+let positions = [];
+let mediaRecorder = null;
+let audioChunks = [];
+let isRecording = false;
+let lastPaceForAlert = 0;
+let goal = "zone2";
+
+const ZONE2_MIN = 6.0;
+const ZONE2_MAX = 7.5;
+
+// ─── DOM refs ─────────────────────────────────────────────────────────────────
+const setupEl    = document.getElementById("setup");
+const runningEl  = document.getElementById("running");
+const startBtn   = document.getElementById("start-btn");
+const endBtn     = document.getElementById("end-btn");
+const micBtn     = document.getElementById("mic-btn");
+const paceEl     = document.getElementById("pace-display");
+const distEl     = document.getElementById("dist-display");
+const timeEl     = document.getElementById("time-display");
+const zoneEl     = document.getElementById("zone-badge");
+const coachEl    = document.getElementById("coach-text");
+const transcriptEl = document.getElementById("transcript-line");
+const statusEl   = document.getElementById("status-line");
+const setupStatus = document.getElementById("setup-status");
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+function formatPace(minsPerKm) {
+  if (!minsPerKm || minsPerKm > 20 || minsPerKm < 2) return "--:--";
+  const m = Math.floor(minsPerKm);
+  const s = Math.round((minsPerKm - m) * 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function formatTime(secs) {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function updateZoneBadge(pace) {
+  zoneEl.className = "zone-badge";
+  if (!pace || pace < 1) { zoneEl.textContent = "GPS active — start moving"; return; }
+  if (pace < ZONE2_MIN) {
+    zoneEl.classList.add("tofast");
+    zoneEl.textContent = "⚡ Too fast — slow down";
+    paceEl.className = "value pace-fast";
+  } else if (pace > ZONE2_MAX) {
+    zoneEl.classList.add("easy");
+    zoneEl.textContent = "🐢 Very easy — could push";
+    paceEl.className = "value pace-easy";
+  } else {
+    zoneEl.classList.add("zone2");
+    zoneEl.textContent = "✓ Zone 2";
+    paceEl.className = "value pace-good";
+  }
+}
+
+function playAudio(base64wav) {
+  if (!base64wav) return;
+  const audio = new Audio("data:audio/wav;base64," + base64wav);
+  audio.play().catch(() => {});
+}
+
+function setCoachText(text) {
+  coachEl.textContent = text;
+}
+
+// ─── WebSocket ────────────────────────────────────────────────────────────────
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+
+  ws.onopen = () => { statusEl.textContent = "Connected"; };
+  ws.onclose = () => {
+    statusEl.textContent = "Reconnecting…";
+    setTimeout(connectWS, 2000);
+  };
+  ws.onerror = () => { statusEl.textContent = "Connection error — retrying"; };
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+
+    if (msg.type === "coach_message") {
+      if (msg.text) setCoachText(msg.text);
+      if (msg.audio) playAudio(msg.audio);
+      if (msg.transcript) transcriptEl.textContent = `You: "${msg.transcript}"`;
+      micBtn.disabled = false;
+      micBtn.textContent = "🎤 Hold to Talk";
+    }
+
+    if (msg.type === "status") {
+      transcriptEl.textContent = msg.text;
+      micBtn.disabled = false;
+      micBtn.textContent = "🎤 Hold to Talk";
+    }
+
+    if (msg.type === "run_summary") {
+      setCoachText(msg.text);
+      if (msg.audio) playAudio(msg.audio);
+    }
+  };
+}
+
+// ─── GPS ──────────────────────────────────────────────────────────────────────
+function startGPS() {
+  if (!navigator.geolocation) {
+    statusEl.textContent = "GPS not supported";
+    return;
+  }
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const { latitude, longitude, speed } = pos.coords;
+
+      // speed is m/s, convert to min/km
+      if (speed !== null && speed > 0.3) {
+        const kmPerHour = speed * 3.6;
+        currentPace = 60 / kmPerHour;  // min/km
+      } else if (speed !== null && speed <= 0.3) {
+        currentPace = 0; // stationary
+      }
+
+      // Accumulate distance
+      if (positions.length > 0) {
+        const prev = positions[positions.length - 1];
+        const d = haversineKm(prev.lat, prev.lng, latitude, longitude);
+        if (d > 0.001 && d < 0.1) totalDistance += d;  // ignore GPS jumps
+      }
+      positions.push({ lat: latitude, lng: longitude });
+
+      paceEl.textContent = formatPace(currentPace);
+      distEl.textContent = totalDistance.toFixed(2);
+      updateZoneBadge(currentPace);
+
+      // Pace spike alert (only after GPS has stabilized)
+      if (positions.length > 3 && currentPace > 0) {
+        if (Math.abs(currentPace - lastPaceForAlert) > 1.0) {
+          lastPaceForAlert = currentPace;
+          if (currentPace < ZONE2_MIN && ws && ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: "pace_alert", pace: currentPace }));
+          }
+        }
+      }
+    },
+    (err) => { statusEl.textContent = "GPS: " + err.message; },
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+  );
+}
+
+// ─── Send data to coach periodically ─────────────────────────────────────────
+function sendRunData() {
+  if (!ws || ws.readyState !== 1) return;
+  const elapsed = Math.floor((Date.now() - startTime) / 1000);
+  ws.send(JSON.stringify({
+    type: "run_data",
+    pace: currentPace,
+    elapsed: elapsed,
+  }));
+}
+
+// ─── Mic recording ───────────────────────────────────────────────────────────
+async function setupMic() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+    mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
+    mediaRecorder.onstop = async () => {
+      const blob = new Blob(audioChunks, { type: "audio/webm" });
+      audioChunks = [];
+      if (ws && ws.readyState === 1) {
+        const buf = await blob.arrayBuffer();
+        ws.send(buf);
+        transcriptEl.textContent = "Processing…";
+        micBtn.disabled = true;
+        micBtn.textContent = "⏳ Processing…";
+      }
+    };
+    return true;
+  } catch (e) {
+    statusEl.textContent = "Mic: " + e.message;
+    return false;
+  }
+}
+
+function startRecording() {
+  if (!mediaRecorder || isRecording) return;
+  isRecording = true;
+  audioChunks = [];
+  mediaRecorder.start();
+  micBtn.classList.add("recording");
+  micBtn.textContent = "🔴 Recording…";
+}
+
+function stopRecording() {
+  if (!mediaRecorder || !isRecording) return;
+  isRecording = false;
+  mediaRecorder.stop();
+  micBtn.classList.remove("recording");
+  micBtn.textContent = "🎤 Hold to Talk";
+}
+
+// Touch events for mic
+micBtn.addEventListener("touchstart", (e) => { e.preventDefault(); startRecording(); });
+micBtn.addEventListener("touchend",   (e) => { e.preventDefault(); stopRecording();  });
+micBtn.addEventListener("mousedown",  () => startRecording());
+micBtn.addEventListener("mouseup",    () => stopRecording());
+
+// ─── Start / End run ─────────────────────────────────────────────────────────
+startBtn.addEventListener("click", async () => {
+  goal = document.getElementById("goal").value;
+  setupStatus.textContent = "Requesting permissions…";
+
+  // Ask mic permission upfront
+  const micOk = await setupMic();
+  if (!micOk) { setupStatus.textContent = "Microphone permission denied."; return; }
+
+  setupEl.style.display = "none";
+  runningEl.style.display = "flex";
+  endBtn.style.display = "block";
+
+  startTime = Date.now();
+  connectWS();
+  startGPS();
+
+  // Tick elapsed timer
+  elapsedTimer = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - startTime) / 1000);
+    timeEl.textContent = formatTime(elapsed);
+  }, 1000);
+
+  // Send GPS data to coach every 5 seconds
+  dataInterval = setInterval(sendRunData, 5000);
+
+  // Keep screen awake (iOS Safari workaround: play silent audio loop)
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioContext();
+    const src = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain); gain.connect(ctx.destination);
+    src.start();
+  } catch (_) {}
+});
+
+endBtn.addEventListener("click", () => {
+  clearInterval(elapsedTimer);
+  clearInterval(dataInterval);
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+
+  const elapsed = Math.floor((Date.now() - startTime) / 1000);
+  const avgPace = elapsed > 0 ? (elapsed / 60) / (totalDistance || 0.01) : 0;
+
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({
+      type: "run_end",
+      stats: {
+        distance: totalDistance,
+        duration: elapsed,
+        avg_pace: avgPace,
+      },
+    }));
+  }
+
+  endBtn.style.display = "none";
+  micBtn.style.display = "none";
+  setCoachText("Generating your summary…");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+import json
+import os
+import base64
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
+
+from coach import RunningCoach
+
+load_dotenv()
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/static", StaticFiles(directory="frontend"), name="static")
+
+
+@app.get("/")
+async def root():
+    with open("frontend/index.html") as f:
+        return HTMLResponse(f.read())
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    coach = RunningCoach(api_subscription_key=os.getenv("SARVAM_API_KEY"))
+    last_pace = 7.0  # default easy pace until GPS kicks in
+
+    try:
+        while True:
+            # Receive either text (JSON) or bytes (audio)
+            message = await websocket.receive()
+
+            if message["type"] == "websocket.receive":
+                try:
+                    if message.get("bytes"):
+                        # Raw audio bytes from MediaRecorder
+                        audio_bytes = message["bytes"]
+                        transcript = await coach.transcribe(audio_bytes)
+                        if transcript.strip():
+                            response = await coach.respond_to_runner(transcript, last_pace)
+                            await websocket.send_json({
+                                "type": "coach_message",
+                                "text": response["text"],
+                                "audio": response["audio"],
+                                "transcript": transcript,
+                            })
+                        else:
+                            await websocket.send_json({"type": "status", "text": "Didn't catch that — try again"})
+
+                    elif message.get("text"):
+                        data = json.loads(message["text"])
+                        msg_type = data.get("type")
+
+                        if msg_type == "run_data":
+                            pace = data.get("pace", last_pace)
+                            elapsed = data.get("elapsed", 0)
+                            if pace > 0:
+                                last_pace = pace
+
+                            response = await coach.check_in(last_pace, elapsed)
+                            if response["text"]:
+                                await websocket.send_json({
+                                    "type": "coach_message",
+                                    "text": response["text"],
+                                    "audio": response["audio"],
+                                })
+
+                        elif msg_type == "pace_alert":
+                            pace = data.get("pace", last_pace)
+                            last_pace = pace
+                            response = await coach.pace_alert(pace)
+                            if response["text"]:
+                                await websocket.send_json({
+                                    "type": "coach_message",
+                                    "text": response["text"],
+                                    "audio": response["audio"],
+                                })
+
+                        elif msg_type == "run_end":
+                            summary = await coach.post_run_summary(data.get("stats", {}))
+                            await websocket.send_json({
+                                "type": "run_summary",
+                                "text": summary["text"],
+                                "audio": summary["audio"],
+                            })
+
+                except Exception as e:
+                    print(f"Handler error: {e}")
+                    await websocket.send_json({"type": "status", "text": f"Error: {str(e)[:80]}"})
+
+    except WebSocketDisconnect:
+        pass
