@@ -6,6 +6,25 @@ from sarvamai import SarvamAI
 
 log = logging.getLogger("runcoach")
 
+# Avatar → (name, en-IN speaker, personality addition to system prompt)
+AVATAR_CONFIG = {
+    "maya": (
+        "Maya",
+        "neha",
+        "Your name is Maya. You are warm, encouraging, and celebratory. You cheer every small win.",
+    ),
+    "priya": (
+        "Priya",
+        "ishita",
+        "Your name is Priya. You are direct, no-nonsense, and push the runner to be their best. You don't sugarcoat.",
+    ),
+    "zara": (
+        "Zara",
+        "roopa",
+        "Your name is Zara. You are calm, mindful, and focused on the runner's feel over numbers. You use breathing cues.",
+    ),
+}
+
 # Language → (tts_speaker, tts_model, display_name)
 LANGUAGE_CONFIG = {
     "en-IN": ("neha",                    "bulbul:v3",       "English"),
@@ -133,19 +152,31 @@ def analyze_breathlessness(words: list, recording_duration_s: float) -> dict:
 
 
 class RunningCoach:
-    def __init__(self, api_subscription_key: str, language_code: str = "en-IN"):
+    def __init__(self, api_subscription_key: str, language_code: str = "en-IN", avatar: str = "maya"):
         self.client = SarvamAI(api_subscription_key=api_subscription_key)
         self.conversation_history = []
         self.last_checkin_elapsed = -CHECK_IN_INTERVAL
         self.last_breath = None
+        self.avatar = avatar
         self.set_language(language_code)
 
     def set_language(self, language_code: str):
         self.language_code = language_code
         cfg = LANGUAGE_CONFIG.get(language_code, LANGUAGE_CONFIG["en-IN"])
-        self.tts_speaker, self.tts_model, self.language_name = cfg
+        self.tts_model = cfg[1]
+        self.language_name = cfg[2]
+
+        # For English, speaker is determined by avatar; for other languages, use regional speaker
+        if language_code == "en-IN":
+            avatar_cfg = AVATAR_CONFIG.get(self.avatar, AVATAR_CONFIG["maya"])
+            self.tts_speaker = avatar_cfg[1]
+        else:
+            self.tts_speaker = cfg[0]
+
+        avatar_cfg = AVATAR_CONFIG.get(self.avatar, AVATAR_CONFIG["maya"])
         self.system_prompt = SYSTEM_PROMPT_TEMPLATE.format(language_name=self.language_name)
-        log.info(f"[LANG] Set to {self.language_name} ({language_code}), speaker={self.tts_speaker}, model={self.tts_model}")
+        self.system_prompt = avatar_cfg[2] + "\n" + self.system_prompt
+        log.info(f"[LANG] {self.language_name} ({language_code}), avatar={self.avatar}, speaker={self.tts_speaker}, model={self.tts_model}")
 
     async def check_in(self, pace: float, elapsed: int) -> dict:
         if elapsed - self.last_checkin_elapsed < CHECK_IN_INTERVAL:
@@ -264,6 +295,7 @@ class RunningCoach:
                 language_code=self.language_code,
                 speaker=self.tts_speaker,
                 model=self.tts_model,
+                pace=1.3,
             )
 
         t0 = time.time()

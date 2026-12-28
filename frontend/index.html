@@ -133,6 +133,14 @@
 <!-- Setup -->
 <div id="setup">
   <div>
+    <label>Coach</label>
+    <select id="avatar">
+      <option value="maya">Maya — Warm &amp; Encouraging</option>
+      <option value="priya">Priya — Tough Love</option>
+      <option value="zara">Zara — Calm &amp; Mindful</option>
+    </select>
+  </div>
+  <div>
     <label>Language</label>
     <select id="language">
       <option value="en-IN">English</option>
@@ -185,7 +193,7 @@
   <span class="zone-badge" id="zone-badge">waiting for GPS…</span>
 
   <div id="coach-bubble">
-    <div class="label">Coach</div>
+    <div class="label" id="coach-label">Coach</div>
     <span id="coach-text">Starting your run…</span>
   </div>
 
@@ -364,7 +372,14 @@ function connectWS() {
 
   ws.onopen = () => {
     statusEl.textContent = "Connected";
-    ws.send(JSON.stringify({ type: "start", language: document.getElementById("language").value }));
+    const avatar = document.getElementById("avatar").value;
+    const avatarNames = { maya: "Maya", priya: "Priya", zara: "Zara" };
+    document.getElementById("coach-label").textContent = avatarNames[avatar] || "Coach";
+    ws.send(JSON.stringify({
+      type: "start",
+      language: document.getElementById("language").value,
+      avatar,
+    }));
   };
   ws.onclose = () => {
     statusEl.textContent = "Reconnecting…";

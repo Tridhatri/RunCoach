@@ -83,6 +83,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
                         if msg_type == "start":
                             lang = data.get("language", "en-IN")
+                            coach.avatar = data.get("avatar", "maya")
                             coach.set_language(lang)
 
                         elif msg_type == "recording_meta":
